@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Monitor de Calidad del Aire — Aula 1</title>
+<script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+<style>
+  :root {
+    --bg: #0b1120;
+    --bg2: #0f172a;
+    --card: #1e293b;
+    --card2: #172033;
+    --border: #2b3a52;
+    --txt: #e2e8f0;
+    --muted: #94a3b8;
+    --bueno: #22c55e;
+    --moderado: #f59e0b;
+    --malo: #ef4444;
+    --accent: #38bdf8;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    background: radial-gradient(1200px 600px at 50% -10%, #13203a 0%, var(--bg) 60%);
+    color: var(--txt);
+    min-height: 100vh;
+    padding: 24px 16px 48px;
+  }
+  .wrap { max-width: 1000px; margin: 0 auto; }
+
+  header { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 8px; }
+  h1 { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; }
+  h1 span { color: var(--accent); }
+  .sub { color: var(--muted); font-size: 13px; margin-top: 2px; }
+
+  .pill { display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 999px;
+          font-size: 13px; font-weight: 600; border: 1px solid var(--border); background: var(--card); }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); flex: none; }
+  .dot.on { background: var(--bueno); box-shadow: 0 0 10px var(--bueno); }
+  .dot.warn { background: var(--moderado); box-shadow: 0 0 10px var(--moderado); }
+  .dot.off { background: var(--malo); box-shadow: 0 0 10px var(--malo); }
+  .blink { animation: blink 1.2s infinite; }
+  @keyframes blink { 50% { opacity: .35; } }
+
+  /* Banner de "esperando" */
+  .banner { margin: 18px 0; padding: 16px 18px; border-radius: 14px; border: 1px dashed var(--moderado);
+            background: rgba(245,158,11,0.08); color: #fcd9a3; font-size: 14px; line-height: 1.5; display: none; }
+  .banner.show { display: block; }
+  .banner b { color: #fff; }
+
+  /* Semaforo hero */
+  .hero { margin-top: 18px; display: grid; grid-template-columns: auto 1fr; gap: 22px; align-items: center;
+          background: linear-gradient(180deg, var(--card) 0%, var(--card2) 100%);
+          border: 1px solid var(--border); border-radius: 20px; padding: 22px 24px; }
+  .semaforo { display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 16px;
+              background: #0a0f1c; border: 1px solid var(--border); }
+  .luz { width: 46px; height: 46px; border-radius: 50%; background: #1b2536; border: 2px solid #26324a; transition: .3s; }
+  .luz.v.act { background: var(--bueno); box-shadow: 0 0 22px var(--bueno); border-color: var(--bueno); }
+  .luz.a.act { background: var(--moderado); box-shadow: 0 0 22px var(--moderado); border-color: var(--moderado); }
+  .luz.r.act { background: var(--malo); box-shadow: 0 0 22px var(--malo); border-color: var(--malo); }
+  .estado-box { }
+  .estado-label { color: var(--muted); font-size: 13px; text-transform: uppercase; letter-spacing: .08em; }
+  .estado-val { font-size: 44px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.1; margin-top: 4px; }
+  .estado-desc { color: var(--muted); font-size: 14px; margin-top: 6px; }
+
+  /* Grid de metricas */
+  .grid { margin-top: 18px; display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 16px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 18px 20px; }
+  .card .k { color: var(--muted); font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+  .card .val { font-size: 34px; font-weight: 800; margin-top: 8px; letter-spacing: -0.02em; }
+  .card .val small { font-size: 16px; font-weight: 600; color: var(--muted); margin-left: 4px; }
+  .bar { height: 8px; border-radius: 999px; background: #0a0f1c; margin-top: 14px; overflow: hidden; }
+  .bar > i { display: block; height: 100%; width: 0%; border-radius: 999px; transition: width .4s, background .4s; }
+
+  /* Grafica */
+  .chart-card { margin-top: 18px; background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 18px 20px; }
+  .chart-card .k { color: var(--muted); font-size: 13px; font-weight: 600; margin-bottom: 10px; }
+  canvas { width: 100%; height: 160px; display: block; }
+
+  footer { margin-top: 22px; color: var(--muted); font-size: 12px; text-align: center; line-height: 1.6; }
+  code { background: #0a0f1c; padding: 2px 7px; border-radius: 6px; border: 1px solid var(--border); font-size: 12px; }
+
+  .stale { opacity: .5; transition: opacity .3s; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <div>
+      <h1>Monitor de Calidad del Aire <span>· Aula 1</span></h1>
+      <div class="sub">Datos en tiempo real desde el simulador (ESP32 · Wokwi)</div>
+    </div>
+    <div class="pill"><span id="statusDot" class="dot"></span><span id="statusText">Conectando…</span></div>
+  </header>
+
+  <div id="banner" class="banner show">
+    <b>Esperando datos.</b> Abre el proyecto de <b>Wokwi</b> y presiona <b>▶ play</b>.
+    Cuando la simulación esté corriendo, gira el potenciómetro y los valores aparecerán aquí automáticamente.
+  </div>
+
+  <section id="content">
+    <div class="hero">
+      <div class="semaforo" title="Semáforo de calidad del aire">
+        <div id="luzR" class="luz r"></div>
+        <div id="luzA" class="luz a"></div>
+        <div id="luzV" class="luz v"></div>
+      </div>
+      <div class="estado-box">
+        <div class="estado-label">Estado del aire</div>
+        <div id="estadoVal" class="estado-val">—</div>
+        <div id="estadoDesc" class="estado-desc">Sin lecturas todavía.</div>
+      </div>
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <div class="k">🫁 CO₂</div>
+        <div class="val"><span id="co2">—</span><small>ppm</small></div>
+        <div class="bar"><i id="co2bar"></i></div>
+      </div>
+      <div class="card">
+        <div class="k">🌡️ Temperatura</div>
+        <div class="val"><span id="temp">—</span><small>°C</small></div>
+        <div class="bar"><i id="tempbar" style="background:var(--accent)"></i></div>
+      </div>
+      <div class="card">
+        <div class="k">💧 Humedad</div>
+        <div class="val"><span id="hum">—</span><small>%</small></div>
+        <div class="bar"><i id="humbar" style="background:#3b82f6"></i></div>
+      </div>
+      <div class="card">
+        <div class="k">🪟 Ventana</div>
+        <div class="val"><span id="ventana">—</span><small>°</small></div>
+        <div class="estado-desc" id="ventanaTxt" style="margin-top:6px">—</div>
+      </div>
+      <div class="card">
+        <div class="k">🌀 Ventilador</div>
+        <div class="val"><span id="fan">—</span><small>%</small></div>
+        <div class="bar"><i id="fanbar" style="background:#a78bfa"></i></div>
+      </div>
+    </div>
+
+    <div class="chart-card">
+      <div class="k">Historial de CO₂ (últimas lecturas)</div>
+      <canvas id="chart" width="920" height="160"></canvas>
+    </div>
+  </section>
+
+  <footer>
+    Broker: <code>broker.emqx.io</code> · Topic: <code id="topicTxt"></code><br>
+    Última actualización: <span id="lastUpd">—</span>
+  </footer>
+
+</div>
+
+<script>
+  // ==== Configuración ====
+  const TOPIC = 'colegio/kchipanach-04da04da/aire';
+  const BROKER_WSS = 'wss://broker.emqx.io:8084/mqtt';
+  document.getElementById('topicTxt').textContent = TOPIC;
+
+  const $ = id => document.getElementById(id);
+  const CO2_BUENO = 800, CO2_MALO = 1200;
+  const hist = [];            // historial de CO2
+  let lastMsgTime = 0;
+
+  // ==== Estado de conexión (UI) ====
+  function setStatus(kind, text) {
+    const d = $('statusDot'), t = $('statusText');
+    d.className = 'dot ' + kind;
+    t.textContent = text;
+  }
+  function showBanner(show) {
+    $('banner').classList.toggle('show', show);
+    $('content').classList.toggle('stale', show);
+  }
+
+  // ==== Aplicar una lectura al tablero ====
+  function aplicar(d) {
+    lastMsgTime = Date.now();
+    showBanner(false);
+
+    const co2 = Number(d.co2) || 0;
+    const temp = Number(d.temp) || 0;
+    const hum = Number(d.hum) || 0;
+    const estado = d.estado || '—';
+
+    // Semáforo + estado
+    const v = co2 < CO2_BUENO, a = co2 >= CO2_BUENO && co2 <= CO2_MALO, r = co2 > CO2_MALO;
+    $('luzV').classList.toggle('act', v);
+    $('luzA').classList.toggle('act', a);
+    $('luzR').classList.toggle('act', r);
+    $('estadoVal').textContent = estado;
+    const colores = { BUENO: 'var(--bueno)', MODERADO: 'var(--moderado)', MALO: 'var(--malo)' };
+    $('estadoVal').style.color = colores[estado] || 'var(--txt)';
+    const descs = {
+      BUENO: 'Aire saludable. Ventana cerrada, ventilador apagado.',
+      MODERADO: 'Ventilar recomendado. Ventana entreabierta, ventilador medio.',
+      MALO: '¡Ventilar ya! Ventana abierta, ventilador al máximo.'
+    };
+    $('estadoDesc').textContent = descs[estado] || 'Sin lecturas todavía.';
+
+    // CO2
+    $('co2').textContent = co2;
+    const co2pct = Math.max(0, Math.min(100, ((co2 - 400) / (2000 - 400)) * 100));
+    const co2bar = $('co2bar');
+    co2bar.style.width = co2pct + '%';
+    co2bar.style.background = r ? 'var(--malo)' : (a ? 'var(--moderado)' : 'var(--bueno)');
+
+    // Temp / Hum
+    $('temp').textContent = temp.toFixed(1);
+    $('tempbar').style.width = Math.max(0, Math.min(100, (temp / 50) * 100)) + '%';
+    $('hum').textContent = hum.toFixed(0);
+    $('humbar').style.width = Math.max(0, Math.min(100, hum)) + '%';
+
+    // Ventana / Ventilador (derivados del estado, coinciden con el firmware)
+    let ang = 0, fanPct = 0, vtxt = 'Cerrada';
+    if (a) { ang = 90; fanPct = 55; vtxt = 'Entreabierta'; }
+    if (r) { ang = 180; fanPct = 100; vtxt = 'Abierta'; }
+    $('ventana').textContent = ang;
+    $('ventanaTxt').textContent = vtxt;
+    $('fan').textContent = fanPct;
+    $('fanbar').style.width = fanPct + '%';
+
+    // Historial + gráfica
+    hist.push(co2);
+    if (hist.length > 60) hist.shift();
+    dibujarChart();
+
+    $('lastUpd').textContent = new Date().toLocaleTimeString('es-PE');
+  }
+
+  // ==== Gráfica de CO2 (canvas) ====
+  const cv = $('chart'), ctx = cv.getContext('2d');
+  function dibujarChart() {
+    const W = cv.width, H = cv.height, pad = 24;
+    ctx.clearRect(0, 0, W, H);
+    // líneas de umbral
+    const yFor = v => H - pad - ((v - 400) / (2000 - 400)) * (H - 2 * pad);
+    ctx.strokeStyle = 'rgba(245,158,11,.35)'; ctx.setLineDash([5, 5]); ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(pad, yFor(CO2_BUENO)); ctx.lineTo(W - pad, yFor(CO2_BUENO)); ctx.stroke();
+    ctx.strokeStyle = 'rgba(239,68,68,.35)';
+    ctx.beginPath(); ctx.moveTo(pad, yFor(CO2_MALO)); ctx.lineTo(W - pad, yFor(CO2_MALO)); ctx.stroke();
+    ctx.setLineDash([]);
+    if (hist.length < 2) return;
+    // línea de datos
+    const step = (W - 2 * pad) / Math.max(1, (hist.length - 1));
+    ctx.beginPath();
+    hist.forEach((v, i) => {
+      const x = pad + i * step, y = yFor(v);
+      i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+    });
+    ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 2.5; ctx.lineJoin = 'round'; ctx.stroke();
+    // punto final
+    const lx = pad + (hist.length - 1) * step, ly = yFor(hist[hist.length - 1]);
+    ctx.fillStyle = '#38bdf8'; ctx.beginPath(); ctx.arc(lx, ly, 4, 0, 7); ctx.fill();
+  }
+
+  // ==== MQTT ====
+  setStatus('warn', 'Conectando…');
+  const client = mqtt.connect(BROKER_WSS, { reconnectPeriod: 3000, connectTimeout: 8000 });
+
+  client.on('connect', () => {
+    setStatus('on', 'Conectado al broker');
+    client.subscribe(TOPIC);
+    // si en unos segundos no llega nada, mostrar aviso de "abre Wokwi"
+    setTimeout(() => { if (!lastMsgTime) showBanner(true); }, 2500);
+  });
+  client.on('reconnect', () => setStatus('warn', 'Reconectando…'));
+  client.on('offline', () => setStatus('off', 'Sin conexión al broker'));
+  client.on('error', () => setStatus('off', 'Error de conexión'));
+  client.on('message', (t, payload) => {
+    try { aplicar(JSON.parse(payload.toString())); }
+    catch (e) { /* payload inválido, ignorar */ }
+  });
+
+  // ==== Vigilar si Wokwi dejó de publicar ====
+  setInterval(() => {
+    if (!lastMsgTime) return;
+    const seg = (Date.now() - lastMsgTime) / 1000;
+    if (seg > 6) {
+      setStatus('warn', 'Esperando a Wokwi…');
+      showBanner(true);
+    }
+  }, 2000);
+</script>
+</body>
+</html>
